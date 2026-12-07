@@ -254,5 +254,12 @@ flowchart TD
 
 ## 📊 GitHub Statistics
 
+## 📊 GitHub Stats
+
 <p align="center">
-  <img src="./github-metrics.svg" alt="Vaibhav GitHub Metrics" width="90
+  <img src="./github-metrics.svg" alt="Vaibhav GitHub Metrics" width="50%"/>
+</p>
+
+<p align="center">
+  <img src="./languages.svg" alt="Top Programming Languages" width="50%"/>
+</p>
