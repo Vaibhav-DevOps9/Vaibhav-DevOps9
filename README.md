@@ -34,6 +34,7 @@ My engineering interests include cloud governance, infrastructure standardizatio
 - 🏗️ Building reusable Terraform modules for Azure infrastructure provisioning.
 - 🔐 Integrating infrastructure security checks into CI/CD workflows.
 - 🚀 Developing Azure DevOps YAML pipelines and GitHub Actions workflows.
+- 🔁 Designing parameterized, multi-environment pipelines with Variables and Variable Groups.
 - ⚙️ Automating infrastructure configuration using Ansible and Terraform.
 - 💰 Exploring FinOps practices and infrastructure cost estimation using Infracost.
 - 🤖 Exploring AI-assisted development and agentic automation workflows.
@@ -88,6 +89,9 @@ My engineering interests include cloud governance, infrastructure standardizatio
       <h3>🚀 CI/CD & FinOps</h3>
       <ul>
         <li>Azure DevOps YAML Pipelines</li>
+        <li>Variables &amp; Variable Groups</li>
+        <li>Parameterized Pipelines</li>
+        <li>Multi-Environment Pipelines</li>
         <li>GitHub Actions</li>
         <li>Automated Validation</li>
         <li>Terraform Plan Workflows</li>
@@ -162,6 +166,120 @@ My engineering interests include cloud governance, infrastructure standardizatio
 </p>
 
 Exploring AI-assisted coding, agentic workflows, Azure OpenAI, and intelligent infrastructure automation.
+
+---
+
+## 🔁 Azure DevOps Pipelines
+
+| Concept | Usage |
+|---|---|
+| **Pipelines** | Automating build, validation, and deployment workflows |
+| **YAML** | Defining pipelines as version-controlled code |
+| **Variables** | Reusing values across stages, jobs, and steps |
+| **Variable Groups** | Sharing configuration across pipelines, with Azure Key Vault linking for secrets |
+| **Parameterized Pipelines** | Selecting environment and options at run time |
+| **Multi-Environment Pipelines** | Promoting deployments from Dev to QA to Prod with approvals |
+
+```mermaid
+flowchart LR
+    V["Validate, Scan, Cost"] --> D["Dev: Plan and Apply"] --> Q["QA: Plan and Apply"] --> P["Prod: Plan and Apply"]
+```
+
+<details>
+<summary><b>View azure-pipelines.yml (multi-environment)</b></summary>
+
+```yaml
+trigger:
+  branches:
+    include: [main]
+
+parameters:
+  - name: environments
+    type: object
+    default: [dev, qa, prod]
+
+variables:
+  tfVersion: '1.9.8'
+
+stages:
+  - stage: Validate
+    jobs:
+      - job: Checks
+        pool: { vmImage: ubuntu-latest }
+        variables:
+          - group: terraform-common
+        steps:
+          - script: |
+              curl -sSfLo /tmp/tf.zip https://releases.hashicorp.com/terraform/$(tfVersion)/terraform_$(tfVersion)_linux_amd64.zip
+              sudo unzip -o /tmp/tf.zip terraform -d /usr/local/bin
+              terraform init -backend=false && terraform validate
+            displayName: Terraform Validate
+          - script: docker run --rm -v "$PWD:/data" ghcr.io/terraform-linters/tflint
+            displayName: TFLint
+          - script: docker run --rm -v "$PWD:/src" aquasec/tfsec /src
+            displayName: tfsec
+          - script: |
+              curl -fsSL https://raw.githubusercontent.com/infracost/infracost/master/scripts/install.sh | sh
+              infracost breakdown --path .
+            displayName: Infracost
+            env:
+              INFRACOST_API_KEY: $(INFRACOST_API_KEY)
+
+  - ${{ each env in parameters.environments }}:
+    - stage: Plan_${{ env }}
+      variables:
+        - group: terraform-${{ env }}
+      jobs:
+        - job: Plan
+          pool: { vmImage: ubuntu-latest }
+          steps:
+            - task: AzureCLI@2
+              inputs:
+                azureSubscription: sc-${{ env }}
+                scriptType: bash
+                scriptLocation: inlineScript
+                addSpnToEnvironment: true
+                inlineScript: |
+                  curl -sSfLo /tmp/tf.zip https://releases.hashicorp.com/terraform/$(tfVersion)/terraform_$(tfVersion)_linux_amd64.zip
+                  sudo unzip -o /tmp/tf.zip terraform -d /usr/local/bin
+                  export ARM_USE_OIDC=true ARM_OIDC_TOKEN=$idToken ARM_CLIENT_ID=$servicePrincipalId ARM_TENANT_ID=$tenantId
+                  export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+                  terraform init -backend-config="resource_group_name=$(backendRG)" -backend-config="storage_account_name=$(backendSA)" -backend-config="container_name=tfstate" -backend-config="key=${{ env }}.tfstate"
+                  terraform plan -var-file=${{ env }}.tfvars -out=tfplan
+            - publish: tfplan
+              artifact: tfplan-${{ env }}
+
+    - stage: Apply_${{ env }}
+      variables:
+        - group: terraform-${{ env }}
+      jobs:
+        - deployment: Apply
+          condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+          environment: ${{ env }}
+          pool: { vmImage: ubuntu-latest }
+          strategy:
+            runOnce:
+              deploy:
+                steps:
+                  - checkout: self
+                  - download: current
+                    artifact: tfplan-${{ env }}
+                  - task: AzureCLI@2
+                    inputs:
+                      azureSubscription: sc-${{ env }}
+                      scriptType: bash
+                      scriptLocation: inlineScript
+                      addSpnToEnvironment: true
+                      inlineScript: |
+                        curl -sSfLo /tmp/tf.zip https://releases.hashicorp.com/terraform/$(tfVersion)/terraform_$(tfVersion)_linux_amd64.zip
+                        sudo unzip -o /tmp/tf.zip terraform -d /usr/local/bin
+                        export ARM_USE_OIDC=true ARM_OIDC_TOKEN=$idToken ARM_CLIENT_ID=$servicePrincipalId ARM_TENANT_ID=$tenantId
+                        export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+                        terraform init -backend-config="resource_group_name=$(backendRG)" -backend-config="storage_account_name=$(backendSA)" -backend-config="container_name=tfstate" -backend-config="key=${{ env }}.tfstate"
+                        terraform apply "$(Pipeline.Workspace)/tfplan-${{ env }}/tfplan"
+```
+
+</details>
 
 ---
 
